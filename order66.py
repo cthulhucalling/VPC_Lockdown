@@ -4,6 +4,7 @@ import boto3
 import json
 import sys
 import argparse
+import os
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--profile",required = True)
@@ -11,6 +12,10 @@ parser.add_argument("--region", required = True)
 args = parser.parse_args()
 
 session = boto3.Session(profile_name = args.profile)
+ddb = session.resource('dynamodb',region_name=args.region)
+table = ddb.Table("vpc_lockdown")
+
+user = os.getlogin()
 
 def getVPCs():
 	client = session.client('ec2',region_name=args.region)
@@ -116,7 +121,23 @@ def lockdown(vpcId):
 	nacl = client.describe_network_acls(NetworkAclIds=[],Filters=[])
 	for networkacl in nacl["NetworkAcls"]:
 		if (networkacl["VpcId"] == vpcId and len(networkacl["Associations"]) > 0):
+			#print(networkacl["Associations"])
 			for i in range(len(networkacl["Associations"])):
+				try:
+					response = table.put_item (
+						Item = {
+							"subnetId" : networkacl["Associations"][i]["SubnetId"],
+							"networkAclId" : networkacl["Associations"][i]["NetworkAclId"],
+							"vpcId" : vpcId,
+							"user" : user
+						}
+					)
+				except Exception as e:
+					print(e)
+					print("Could not update state table!")
+					sys.exit()
+
+				#Replace NetworkACL Association for each subnet with lockdown ACL
 				try:
 					client.replace_network_acl_association(
     						NetworkAclId = nacl_id,
